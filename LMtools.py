@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
-# 打包命令：python -m PyInstaller --noconfirm --clean --distpath "D:\Microsoft Visual Studio\code" LMtools.spec
-"""精益生产计划排版工具 LMtools v0.1.8。"""
+# 目录模式打包命令：python -m PyInstaller --noconfirm --clean --distpath "D:\Microsoft Visual Studio\code" LMtools.spec
+"""精益生产计划排版工具 LMtools v0.2.3。"""
 
 import copy
 import json
@@ -48,10 +48,9 @@ from schedule import (
 )
 
 
-VERSION = "v0.1.8"
+VERSION = "v0.2.3"
 PRODUCT_COLUMNS = [
     "产品型号",
-    "计划件数",
     "持续天数",
     "工位数量",
     "最早开始日期",
@@ -182,10 +181,11 @@ class DateSelectionDialog(QDialog):
 class ProductTableWidget(QTableWidget):
     """支持整行拖拽排序的产品表。"""
 
-    order_changed = pyqtSignal()
+    rows_move_requested = pyqtSignal(int, int)
 
     def __init__(self, parent=None):
         super().__init__(parent)
+        self._drag_source_row = -1
         self.setSelectionBehavior(QAbstractItemView.SelectRows)
         self.setSelectionMode(QAbstractItemView.SingleSelection)
         self.setDragEnabled(True)
@@ -194,40 +194,46 @@ class ProductTableWidget(QTableWidget):
         self.setDragDropMode(QAbstractItemView.InternalMove)
         self.setDefaultDropAction(Qt.MoveAction)
 
+    def mousePressEvent(self, event):
+        if event.button() == Qt.LeftButton:
+            self._drag_source_row = self.indexAt(event.pos()).row()
+        super().mousePressEvent(event)
+
     def dropEvent(self, event):
-        source_row = self.currentRow()
-        target_row = self.indexAt(event.pos()).row()
+        source_row = self._drag_source_row
+        self._drag_source_row = -1
 
-        if source_row < 0:
-            event.ignore()
-            return
-        if target_row < 0:
-            target_row = self.rowCount()
-        if target_row == source_row or target_row == source_row + 1:
+        if source_row < 0 or source_row >= self.rowCount():
             event.ignore()
             return
 
-        row_items = []
-        for column in range(self.columnCount()):
-            item = self.item(source_row, column)
-            cloned_item = item.clone() if item else QTableWidgetItem()
-            if item is not None and column == 0:
-                cloned_item.setData(Qt.UserRole, item.data(Qt.UserRole))
-            row_items.append(cloned_item)
+        target_index = self.indexAt(event.pos())
+        if target_index.isValid():
+            target_row = target_index.row()
+            target_rect = self.visualRect(target_index)
+            insert_row = target_row
+            if event.pos().y() >= target_rect.center().y():
+                insert_row += 1
+        else:
+            insert_row = self.rowCount()
 
-        self.blockSignals(True)
-        self.removeRow(source_row)
-        if target_row > source_row:
-            target_row -= 1
-        self.insertRow(target_row)
+        destination_row = insert_row
+        if source_row < insert_row:
+            destination_row -= 1
+        destination_row = max(0, min(destination_row, self.rowCount() - 1))
 
-        for column, item in enumerate(row_items):
-            self.setItem(target_row, column, item)
+        event.setDropAction(Qt.IgnoreAction)
+        event.accept()
 
-        self.setCurrentCell(target_row, 0)
-        self.blockSignals(False)
-        event.acceptProposedAction()
-        self.order_changed.emit()
+        if destination_row == source_row:
+            return
+
+        QTimer.singleShot(
+            0,
+            lambda source=source_row, target=destination_row: (
+                self.rows_move_requested.emit(source, target)
+            ),
+        )
 
 
 class MainWindow(QMainWindow):
@@ -347,7 +353,7 @@ class MainWindow(QMainWindow):
         delete_button = QPushButton("删除产品")
         up_button = QPushButton("上移")
         down_button = QPushButton("下移")
-        schedule_button = QPushButton("自动排产")
+        schedule_button = QPushButton("刷新")
         export_button = QPushButton("导出表格")
 
         for button in [
@@ -370,13 +376,13 @@ class MainWindow(QMainWindow):
             0,
             QHeaderView.Stretch,
         )
-        for column in range(1, 6):
+        for column in range(1, 5):
             self.product_table.horizontalHeader().setSectionResizeMode(
                 column,
                 QHeaderView.ResizeToContents,
             )
         self.product_table.horizontalHeader().setSectionResizeMode(
-            6,
+            5,
             QHeaderView.Stretch,
         )
         self.product_table.setWordWrap(True)
@@ -462,7 +468,9 @@ class MainWindow(QMainWindow):
         down_button.clicked.connect(lambda: self._move_product(1))
         schedule_button.clicked.connect(self._auto_schedule)
         export_button.clicked.connect(self._export_plan)
-        self.product_table.order_changed.connect(self._on_product_order_changed)
+        self.product_table.rows_move_requested.connect(
+            self._move_product_by_drag
+        )
         self.product_table.cellChanged.connect(self._product_table_changed)
         self.product_table.cellDoubleClicked.connect(
             self._open_product_date_dialog
@@ -620,7 +628,6 @@ class MainWindow(QMainWindow):
         return {
             "id": uuid.uuid4().hex,
             "model": "新产品",
-            "quantity": 1,
             "duration": 1,
             "station_count": station_count,
             "earliest_start": start_text,
@@ -702,21 +709,30 @@ class MainWindow(QMainWindow):
         self._render_product_table(selected_product_id=selected_id)
         self._schedule_live_refresh()
 
-    def _on_product_order_changed(self):
-        selected_row = self.product_table.currentRow()
-        selected_id = ""
-        first_item = self.product_table.item(selected_row, 0)
-        if first_item is not None:
-            selected_id = str(first_item.data(Qt.UserRole) or "")
-        if self._sync_products_from_table(show_error=False):
-            self._render_product_table(selected_product_id=selected_id)
+    def _move_product_by_drag(self, source_row, target_row):
+        if source_row == target_row:
+            return
+        if source_row < 0 or source_row >= self.product_table.rowCount():
+            return
+        if target_row < 0 or target_row >= self.product_table.rowCount():
+            return
+        if not self._sync_products_from_table(show_error=False):
+            return
+        if source_row >= len(self.products) or target_row >= len(self.products):
+            return
+
+        moved_product = self.products.pop(source_row)
+        self.products.insert(target_row, moved_product)
+        selected_id = moved_product.get("id", "")
+        self.current_detail_product_id = selected_id
+        self._render_product_table(selected_product_id=selected_id)
         self._schedule_live_refresh()
 
     def _open_product_date_dialog(self, row, column):
-        if column not in (4, 5):
+        if column not in (3, 4):
             return
 
-        title = "选择最早开始日期" if column == 4 else "选择交付日期"
+        title = "选择最早开始日期" if column == 3 else "选择交付日期"
         dialog = DateSelectionDialog(
             current_text=self._table_text(row, column),
             title=title,
@@ -736,7 +752,7 @@ class MainWindow(QMainWindow):
         if column == 0 and row == self.product_table.currentRow():
             model = self._table_text(row, 0) or "未命名产品"
             self.detail_group.setTitle("工位明细 - {}".format(model))
-        if column == 3:
+        if column == 2:
             if self._sync_products_from_table(show_error=False):
                 self._load_station_details_for_row(row)
         self._schedule_live_refresh()
@@ -773,19 +789,17 @@ class MainWindow(QMainWindow):
                     product_id = uuid.uuid4().hex
 
                 old_product = existing_by_id.get(product_id, {})
-                quantity = int(self._table_text(row, 1))
-                duration = int(self._table_text(row, 2))
-                station_count = int(self._table_text(row, 3))
+                duration = int(self._table_text(row, 1))
+                station_count = int(self._table_text(row, 2))
 
                 product = {
                     "id": product_id,
                     "model": self._table_text(row, 0),
-                    "quantity": quantity,
                     "duration": duration,
                     "station_count": station_count,
-                    "earliest_start": self._table_text(row, 4),
-                    "due_date": self._table_text(row, 5),
-                    "notes": self._table_text(row, 6),
+                    "earliest_start": self._table_text(row, 3),
+                    "due_date": self._table_text(row, 4),
+                    "notes": self._table_text(row, 5),
                     "station_details": copy.deepcopy(
                         old_product.get("station_details", [])
                     ),
@@ -797,7 +811,7 @@ class MainWindow(QMainWindow):
                 QMessageBox.warning(
                     self,
                     "输入错误",
-                    "计划件数、持续天数和工位数量必须填写整数。",
+                    "持续天数和工位数量必须填写整数。",
                 )
             return False
 
@@ -822,7 +836,6 @@ class MainWindow(QMainWindow):
         for row, product in enumerate(self.products):
             values = [
                 product.get("model", ""),
-                product.get("quantity", ""),
                 product.get("duration", ""),
                 product.get("station_count", 1),
                 self._compact_product_date(product.get("earliest_start", "")),
@@ -833,7 +846,7 @@ class MainWindow(QMainWindow):
                 item = QTableWidgetItem(str(value))
                 if column == 0:
                     item.setData(Qt.UserRole, product.get("id", ""))
-                if column in (4, 5):
+                if column in (3, 4):
                     item.setFlags(Qt.ItemIsEnabled | Qt.ItemIsSelectable)
                 self.product_table.setItem(row, column, item)
 
@@ -1058,7 +1071,6 @@ class MainWindow(QMainWindow):
                     lines = [
                         product.get("model", ""),
                         assignment.get("operation", ""),
-                        "{}件".format(product.get("quantity", "")),
                         assignment.get("operator", ""),
                     ]
                     item = QTableWidgetItem("\n".join(lines))
@@ -1199,6 +1211,7 @@ class MainWindow(QMainWindow):
             for product in self.products:
                 if "station_count" not in product:
                     product["station_count"] = old_station_count
+                product.pop("quantity", None)
                 product.pop("priority", None)
                 product.pop("locked", None)
                 product.pop("manual_start", None)

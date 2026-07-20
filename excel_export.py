@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""LMtools v0.1.8 Excel、XLS 和 CSV 导出模块。"""
+"""LMtools v0.2.3 Excel、XLS 和 CSV 导出模块。"""
 
 import csv
 import os
@@ -39,7 +39,6 @@ def _build_cell_map(schedule_result):
                 cell_map[(assignment["station"], day_text)] = {
                     "product_id": product["product_id"],
                     "model": product["model"],
-                    "quantity": product["quantity"],
                     "operation": assignment.get("operation", ""),
                     "operator": assignment.get("operator", ""),
                     "color_index": index,
@@ -53,7 +52,6 @@ def _cell_text(cell_data):
     lines = [
         str(cell_data.get("model", "")),
         str(cell_data.get("operation", "")),
-        "{}件".format(cell_data.get("quantity", "")),
         str(cell_data.get("operator", "")),
     ]
     return "\n".join(lines)
@@ -176,7 +174,6 @@ def _export_xlsx(file_path, schedule_result, config, source_products):
     data_headers = [
         "顺序",
         "产品型号",
-        "计划件数",
         "持续天数",
         "工位数量",
         "最早开始日期",
@@ -201,7 +198,6 @@ def _export_xlsx(file_path, schedule_result, config, source_products):
         values = [
             row_index - 1,
             product.get("model", ""),
-            product.get("quantity", ""),
             product.get("duration", ""),
             product.get("station_count", ""),
             product.get("earliest_start", ""),
@@ -219,7 +215,7 @@ def _export_xlsx(file_path, schedule_result, config, source_products):
             cell.alignment = center
             cell.border = border
 
-    widths = [8, 16, 10, 10, 10, 14, 14, 14, 14, 24]
+    widths = [8, 16, 10, 10, 14, 14, 14, 14, 24]
     for column_index, width in enumerate(widths, start=1):
         data_sheet.column_dimensions[get_column_letter(column_index)].width = width
     data_sheet.freeze_panes = "A2"
@@ -321,7 +317,6 @@ def _export_xls(file_path, schedule_result, config, source_products):
     data_headers = [
         "顺序",
         "产品型号",
-        "计划件数",
         "持续天数",
         "工位数量",
         "最早开始日期",
@@ -342,7 +337,6 @@ def _export_xls(file_path, schedule_result, config, source_products):
         values = [
             row_index,
             product.get("model", ""),
-            product.get("quantity", ""),
             product.get("duration", ""),
             product.get("station_count", ""),
             product.get("earliest_start", ""),

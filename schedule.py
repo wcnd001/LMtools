@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""LMtools v0.1.8 排产计算模块。"""
+"""LMtools v0.2.3 排产计算模块。"""
 
 from datetime import date, datetime, timedelta
 
@@ -157,13 +157,6 @@ def _validate_product(product, row_number):
         raise ValueError("第 {} 个产品未填写产品型号".format(row_number))
 
     try:
-        quantity = int(product.get("quantity", 0))
-    except (TypeError, ValueError):
-        raise ValueError("产品 {} 的件数必须为整数".format(model))
-    if quantity <= 0:
-        raise ValueError("产品 {} 的件数必须大于 0".format(model))
-
-    try:
         duration = int(product.get("duration", 0))
     except (TypeError, ValueError):
         raise ValueError("产品 {} 的持续天数必须为整数".format(model))
@@ -257,7 +250,6 @@ def schedule_products(products, config):
             {
                 "product_id": product.get("id", ""),
                 "model": model,
-                "quantity": int(product.get("quantity", 0)),
                 "duration": int(product.get("duration", 0)),
                 "station_count": int(product.get("station_count", 0)),
                 "notes": str(product.get("notes", "")).strip(),
@@ -275,7 +267,7 @@ def schedule_products(products, config):
     }
 
     return {
-        "version": "v0.1.8",
+        "version": "v0.2.3",
         "plan_start": date_to_text(plan_start),
         "display_end": date_to_text(actual_max_end),
         "station_count": station_count,
